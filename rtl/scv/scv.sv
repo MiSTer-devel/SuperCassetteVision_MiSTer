@@ -27,6 +27,13 @@ module scv
    input         ROMINIT_VALID,
 
    input         mapper_t MAPPER,
+   input [12:0]  CART_BK_ADDR,
+   input [7:0]   CART_BK_DATA,
+   input         CART_BK_WR,
+   output [7:0]  CART_BK_Q,
+   output        CART_HAS_SAVE,
+   output [4:0]  CART_RAM_SIZE_LOG2,
+   output        CART_RAM_WR,
    input         palette_t VDC_PALETTE,
    input         overscan_mask_t VDC_OVERSCAN_MASK,
 
@@ -237,6 +244,13 @@ cart cart
    .INIT_VALID(ROMINIT_VALID),
 
    .MAPPER(MAPPER),
+   .BK_ADDR(CART_BK_ADDR),
+   .BK_DATA(CART_BK_DATA),
+   .BK_WR(CART_BK_WR),
+   .BK_Q(CART_BK_Q),
+   .HAS_SAVE(CART_HAS_SAVE),
+   .RAM_SIZE_LOG2(CART_RAM_SIZE_LOG2),
+   .RAM_WR(CART_RAM_WR),
 
    .A(cpu_a[14:0]),
    .DB_I(cpu_db),
