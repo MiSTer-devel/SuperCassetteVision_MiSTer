@@ -60,6 +60,13 @@ scv dut
    .ROMINIT_VALID(rominit_valid),
 
    .MAPPER(mapper),
+   .CART_BK_ADDR('0),
+   .CART_BK_DATA('0),
+   .CART_BK_WR(1'b0),
+   .CART_BK_Q(),
+   .CART_HAS_SAVE(),
+   .CART_RAM_SIZE_LOG2(),
+   .CART_RAM_WR(),
    .VDC_PALETTE(vdc_palette),
    .VDC_OVERSCAN_MASK(vdc_overscan_mask),
 

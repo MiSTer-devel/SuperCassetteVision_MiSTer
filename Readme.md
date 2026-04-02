@@ -28,6 +28,7 @@ All known display issues are now resolved.
 - Logic-accurate audio processor (NEC uPD1771C)
 - Behaviorally-accurate video processor (Epoch TV-1 (NTSC))
 - Cartridge mapper support for all known released cartridges
+- Save and restore battery-backed RAM
 
 ## Installation
 - Copy the latest *.rbf from releases/ to the root of the SD card
@@ -89,5 +90,4 @@ Two cartridges had a mix of ROM sizes. No special mappers exist for them (yet). 
 - Audio (uPD1771C)
   - Actual HW is lot more "buzzy" at low volumes. Bug or feature?
 - Cartridges
-  - Save and restore battery-backed RAM
   - Make mappers for special cases

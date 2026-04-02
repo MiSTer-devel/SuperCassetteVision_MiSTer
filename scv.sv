@@ -215,7 +215,7 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 localparam CONF_STR = {
 	"SCV;;",
 	"-;",
-    "F1,ROMBIN;",
+    "FS1,ROMBIN;",
 	"-;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	//"O[2],TV Mode,NTSC,PAL;",
@@ -223,6 +223,9 @@ localparam CONF_STR = {
     "O[10:9],Overscan mask,Large,Small,None;",
 	"-;",
     "O[19:16],Cartridge mapper,automatic,rom8k,rom16k,rom32k,rom32k_ram,rom64k,rom128k,rom128_ram;",
+	"O[13],Autosave,On,Off;",
+	"h2T[11],Load Backup RAM;",
+	"h2T[12],Save Backup RAM;",
 	"-;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
@@ -244,6 +247,18 @@ wire         ioctl_wr;
 wire [24:0]  ioctl_addr;
 wire [7:0]   ioctl_dout;
 wire         ioctl_wait;
+reg  [31:0]  sd_lba = 0;
+reg          sd_rd = 0;
+reg          sd_wr = 0;
+wire         sd_ack;
+wire [13:0]  sd_buff_addr;
+wire [7:0]   sd_buff_dout;
+wire [7:0]   sd_buff_din;
+wire         sd_buff_wr;
+wire         img_mounted;
+wire         img_readonly;
+wire [63:0]  img_size;
+wire         sav_supported;
 
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
@@ -256,7 +271,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask(0),
+	.status_menumask({13'd0, sav_supported, 2'd0}),
 	
  	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
@@ -267,7 +282,19 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
-	.ioctl_wait(ioctl_wait)
+	.ioctl_wait(ioctl_wait),
+
+	.sd_lba('{sd_lba}),
+	.sd_rd(sd_rd),
+	.sd_wr(sd_wr),
+	.sd_ack(sd_ack),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_din('{sd_buff_din}),
+	.sd_buff_wr(sd_buff_wr),
+	.img_mounted(img_mounted),
+	.img_readonly(img_readonly),
+	.img_size(img_size)
 );
 
 //////////////////////////////////////////////////////////////////////
@@ -346,8 +373,103 @@ pll pll
 mapper_t mapper;
 palette_t vdc_palette;
 overscan_mask_t vdc_overscan_mask;
+wire        cart_has_save;
+wire [4:0]  cart_ram_size_log2;
+wire        cart_ram_wr;
+wire [12:0] cart_bk_addr;
+wire [7:0]  cart_bk_q;
 
-wire reset = RESET | status[0] | buttons[1] | rominit_active;
+wire downloading = ioctl_download;
+wire bk_load_supported = cart_has_save && |img_size;
+wire autosave = ~status[13];
+wire [31:0] bk_last_lba = (cart_ram_size_log2 == 5'd13) ? 32'd15 :
+                          (cart_ram_size_log2 == 5'd12) ? 32'd7 : 32'd0;
+wire bk_load = status[11] | (auto_load_pending & ~|auto_load_delay & bk_load_supported);
+wire bk_save = status[12] | (sav_pending & OSD_STATUS & autosave);
+
+reg  bk_ena = 0;
+reg  old_downloading = 0;
+reg  sav_pending = 0;
+reg  bk_loading = 0;
+reg  bk_state = 0;
+reg  auto_load_pending = 0;
+reg  [3:0] auto_load_delay = 0;
+
+assign cart_bk_addr = {sd_lba[3:0], sd_buff_addr[8:0]};
+assign sd_buff_din = cart_has_save ? cart_bk_q : 8'hff;
+assign sav_supported = cart_has_save && bk_ena;
+
+always @(posedge clk_sys) begin
+  old_downloading <= downloading;
+  if (~old_downloading & downloading)
+    bk_ena <= 0;
+
+  // Save file is mounted during the ROM download transaction.
+  if (downloading && img_mounted && !img_readonly)
+    bk_ena <= 1;
+
+  if (~old_downloading & downloading) begin
+    auto_load_pending <= 0;
+    auto_load_delay <= 0;
+  end
+  else if (old_downloading & ~downloading & |img_size) begin
+    auto_load_pending <= 1;
+    auto_load_delay <= 4'hf;
+  end
+  else if (auto_load_pending) begin
+    if (bk_state && bk_loading)
+      auto_load_pending <= 0;
+    else if (|auto_load_delay)
+      auto_load_delay <= auto_load_delay - 1'd1;
+    else
+      auto_load_pending <= 0;
+  end
+
+  if (cart_ram_wr && ~OSD_STATUS && sav_supported && ~auto_load_pending)
+    sav_pending <= 1'b1;
+  else if (bk_state)
+    sav_pending <= 1'b0;
+end
+
+always @(posedge clk_sys) begin
+  reg old_load = 0, old_save = 0, old_ack = 0;
+
+  old_load <= bk_load;
+  old_save <= bk_save;
+  old_ack <= sd_ack;
+
+  if (~old_ack & sd_ack)
+    {sd_rd, sd_wr} <= 0;
+
+  if (downloading) begin
+    bk_loading <= 0;
+    bk_state <= 0;
+    {sd_rd, sd_wr} <= 0;
+  end
+  else if (!bk_state) begin
+    if (((~old_load & bk_load) & bk_load_supported) |
+        ((~old_save & bk_save) & sav_supported)) begin
+      bk_state <= 1;
+      bk_loading <= bk_load;
+      sd_lba <= 0;
+      sd_rd <= bk_load;
+      sd_wr <= ~bk_load;
+    end
+  end
+  else if (old_ack & ~sd_ack) begin
+    if (sd_lba >= bk_last_lba) begin
+      bk_loading <= 0;
+      bk_state <= 0;
+    end
+    else begin
+      sd_lba <= sd_lba + 1'd1;
+      sd_rd <= bk_loading;
+      sd_wr <= ~bk_loading;
+    end
+  end
+end
+
+wire reset = RESET | status[0] | buttons[1] | rominit_active | bk_loading;
 assign mapper = mapper_t'(status[19:16]);
 assign vdc_palette = palette_t'(status[8]);
 assign vdc_overscan_mask = overscan_mask_t'(status[10:9]);
@@ -366,6 +488,13 @@ scv scv
    .ROMINIT_VALID(rominit_valid),
 
    .MAPPER(mapper),
+   .CART_BK_ADDR(cart_bk_addr),
+   .CART_BK_DATA(sd_buff_dout),
+   .CART_BK_WR(sd_buff_wr & sd_ack),
+   .CART_BK_Q(cart_bk_q),
+   .CART_HAS_SAVE(cart_has_save),
+   .CART_RAM_SIZE_LOG2(cart_ram_size_log2),
+   .CART_RAM_WR(cart_ram_wr),
    .VDC_PALETTE(vdc_palette),
    .VDC_OVERSCAN_MASK(vdc_overscan_mask),
 
@@ -382,6 +511,6 @@ scv scv
 
 assign CLK_VIDEO = clk_sys;
 
-assign LED_USER = ioctl_download;
+assign LED_USER = ioctl_download | bk_state | sav_pending;
 
 endmodule
